@@ -16,10 +16,12 @@ def process_log_file(log_path: Path) -> list[str]:
         log_path: Path to compressed log file
 
     Returns:
-        List of version strings (e.g., "Nix/2.18", "Lix/2.90")
+        List of version strings (e.g., "Nix/2.18", "Lix/2.90", "DeterminateNix/2.18")
 
     """
+    # Match Nix/Lix versions and check for DeterminateNix
     version_pattern = re.compile(r"(Nix|Lix)/(\d+\.\d+)(?:\.\d+)?(?:-[a-zA-Z0-9]+)?")
+    det_pattern = re.compile(r"DeterminateNix/")
     versions: list[str] = []
 
     try:
@@ -40,7 +42,11 @@ def process_log_file(log_path: Path) -> list[str]:
                 match = version_pattern.search(user_agent)
                 if match:
                     tool, major_minor = match.groups()
-                    versions.append(f"{tool}/{major_minor}")
+                    # Check if this is DeterminateNix
+                    if det_pattern.search(user_agent):
+                        versions.append(f"DeterminateNix/{major_minor}")
+                    else:
+                        versions.append(f"{tool}/{major_minor}")
             except json.JSONDecodeError:
                 continue
 
@@ -87,12 +93,15 @@ def analyze_versions(log_dir: Path) -> dict[str, Any]:
     # Count occurrences
     version_counts = Counter(all_versions)
 
-    # Separate Nix and Lix
+    # Separate Nix, Lix, and DeterminateNix
     nix_versions: dict[str, int] = defaultdict(int)
     lix_versions: dict[str, int] = defaultdict(int)
+    det_versions: dict[str, int] = defaultdict(int)
 
     for version, count in version_counts.items():
-        if version.startswith("Nix/"):
+        if version.startswith("DeterminateNix/"):
+            det_versions[version] += count
+        elif version.startswith("Nix/"):
             nix_versions[version] += count
         elif version.startswith("Lix/"):
             lix_versions[version] += count
@@ -101,8 +110,10 @@ def analyze_versions(log_dir: Path) -> dict[str, Any]:
         "total_requests": len(all_versions),
         "nix_total": sum(nix_versions.values()),
         "lix_total": sum(lix_versions.values()),
+        "det_total": sum(det_versions.values()),
         "nix_versions": dict(nix_versions),
         "lix_versions": dict(lix_versions),
+        "det_versions": dict(det_versions),
         "sample_size": len(log_files),
         "date_range": date_range,
     }
@@ -118,6 +129,7 @@ def print_analysis(results: dict[str, Any]) -> None:
     total = int(results["total_requests"])
     nix_total = int(results["nix_total"])
     lix_total = int(results["lix_total"])
+    det_total = int(results["det_total"])
     sample_size = int(results["sample_size"])
 
     print("\n" + "=" * 60)
@@ -131,6 +143,7 @@ def print_analysis(results: dict[str, Any]) -> None:
     print("\nOverall Usage Summary:")
     print("-" * 50)
     print(f"Nix: {nix_total:,} ({nix_total/total*100:6.2f}%)")
+    print(f"DeterminateNix: {det_total:,} ({det_total/total*100:6.2f}%)")
     print(f"Lix: {lix_total:,} ({lix_total/total*100:6.2f}%)")
 
     # Top Nix versions
@@ -142,6 +155,16 @@ def print_analysis(results: dict[str, Any]) -> None:
         for i, (version, count) in enumerate(sorted_nix[:30], 1):
             percentage = (count / total) * 100
             print(f"{i:2d}. {version:12s} {count:8,d} ({percentage:5.2f}%)")
+
+    # Top DeterminateNix versions
+    det_versions = dict(results["det_versions"])
+    if det_versions:
+        print("\nTop 30 DeterminateNix major.minor versions:")
+        print("-" * 50)
+        sorted_det = sorted(det_versions.items(), key=lambda x: x[1], reverse=True)
+        for i, (version, count) in enumerate(sorted_det[:30], 1):
+            percentage = (count / total) * 100
+            print(f"{i:2d}. {version:20s} {count:8,d} ({percentage:5.2f}%)")
 
     # Top Lix versions
     lix_versions = dict(results["lix_versions"])
